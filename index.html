@@ -1614,25 +1614,25 @@ function closeProfileScreen(){
 
 function applyProfile(profile){
   if(!profile) return;
-  // Update child name everywhere
-  if(profile.childName){
-    const nameEl = document.getElementById('cname');
-    const initEl = document.getElementById('cinit');
-    if(nameEl) nameEl.textContent = profile.childName;
-    if(initEl) initEl.textContent = profile.childName[0].toUpperCase();
-    window.childName = profile.childName;
-  }
-  // Update settings screen
-  const sName = document.getElementById('settings-child-name');
-  const sDiag = document.getElementById('settings-diagnosis');
-  const sTherapist = document.getElementById('settings-therapist');
-  const sSchool = document.getElementById('settings-school');
-  if(sName) sName.textContent = profile.childName || 'Your Child';
-  if(sDiag) sDiag.textContent = profile.diagnosis || 'No diagnosis added';
-  const sTherapist = document.getElementById('settings-therapist');
-  const sSchool = document.getElementById('settings-school');
-  if(sTherapist) sTherapist.textContent = profile.therapists?.join(', ') || profile.therapist || 'Not added';
-  if(sSchool) sSchool.textContent = profile.schools?.join(', ') || profile.school || 'Not added';
+  try {
+    // Update child name everywhere
+    if(profile.childName){
+      const nameEl = document.getElementById('cname');
+      const initEl = document.getElementById('cinit');
+      if(nameEl) nameEl.textContent = profile.childName;
+      if(initEl) initEl.textContent = profile.childName[0].toUpperCase();
+      window.childName = profile.childName;
+    }
+    // Update settings screen
+    const sName = document.getElementById('settings-child-name');
+    const sDiag = document.getElementById('settings-diagnosis');
+    const sTherapist = document.getElementById('settings-therapist');
+    const sSchool = document.getElementById('settings-school');
+    if(sName) sName.textContent = profile.childName || 'Your Child';
+    if(sDiag) sDiag.textContent = profile.diagnosis || 'No diagnosis added';
+    if(sTherapist) sTherapist.textContent = (profile.therapists && profile.therapists.length ? profile.therapists.join(', ') : profile.therapist) || 'Not added';
+    if(sSchool) sSchool.textContent = (profile.schools && profile.schools.length ? profile.schools.join(', ') : profile.school) || 'Not added';
+  } catch(e){ console.error('applyProfile error:', e); }
 }
 
 async function loadChildProfile(userId){
