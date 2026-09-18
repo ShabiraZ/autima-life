@@ -1,4 +1,4 @@
-const CACHE_NAME = 'autima-life-v1';
+const CACHE_NAME = 'autima-life-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
