@@ -667,20 +667,36 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;color:var(--text);overflo
         <div class="profile-chip" onclick="toggleProfileChip(this,'diagnosis')">🗣️ Speech Delay</div>
         <div class="profile-chip" onclick="toggleProfileChip(this,'diagnosis')">👁️ Sensory Processing</div>
         <div class="profile-chip" onclick="toggleProfileChip(this,'diagnosis')">📚 Global Dev Delay</div>
-        <div class="profile-chip" onclick="toggleProfileChip(this,'diagnosis')">❓ Other / Undiagnosed</div>
+        <div class="profile-chip" onclick="toggleProfileChipOther(this)">❓ Other / Undiagnosed</div>
       </div>
+      <input class="profile-input" id="p-other-diagnosis" type="text"
+        placeholder="Please describe the diagnosis or condition"
+        style="display:none;margin-top:10px;"
+        oninput="this.value=this.value"/>
     </div>
 
     <div class="profile-section-title">Support Team <span style="font-size:13px;font-weight:400;color:#A0B5AA;">optional</span></div>
 
     <div class="profile-field">
-      <div class="profile-label">Therapist / specialist name</div>
-      <input class="profile-input" id="p-therapist" type="text" placeholder="e.g. Dr Priya, OT Farah"/>
+      <div class="profile-label">Therapists / specialists</div>
+      <div id="therapist-entries">
+        <div class="support-entry" style="display:flex;gap:8px;margin-bottom:8px;">
+          <input class="profile-input support-input" type="text" placeholder="e.g. Dr Priya — Occupational Therapist" style="flex:1;margin-bottom:0;"/>
+          <button onclick="addSupportEntry('therapist-entries','e.g. Dr Farah — Speech Therapist')"
+            style="background:var(--sage-pale);border:1.5px solid var(--border);border-radius:10px;padding:0 14px;font-size:18px;color:var(--mid);cursor:pointer;flex-shrink:0;">+</button>
+        </div>
+      </div>
     </div>
 
     <div class="profile-field">
-      <div class="profile-label">School or centre</div>
-      <input class="profile-input" id="p-school" type="text" placeholder="e.g. NASOM Petaling Jaya"/>
+      <div class="profile-label">Schools / therapy centres</div>
+      <div id="school-entries">
+        <div class="support-entry" style="display:flex;gap:8px;margin-bottom:8px;">
+          <input class="profile-input support-input" type="text" placeholder="e.g. NASOM Petaling Jaya" style="flex:1;margin-bottom:0;"/>
+          <button onclick="addSupportEntry('school-entries','e.g. ABC Learning Centre')"
+            style="background:var(--sage-pale);border:1.5px solid var(--border);border-radius:10px;padding:0 14px;font-size:18px;color:var(--mid);cursor:pointer;flex-shrink:0;">+</button>
+        </div>
+      </div>
     </div>
 
     <button class="profile-save-btn" onclick="saveChildProfile()">Save & Get Started →</button>
@@ -1480,9 +1496,52 @@ window.toggleProfileChip = function(el, group){
   el.classList.toggle('sel');
 }
 
+window.toggleProfileChipOther = function(el){
+  el.classList.toggle('sel');
+  const otherInput = document.getElementById('p-other-diagnosis');
+  if(otherInput){
+    otherInput.style.display = el.classList.contains('sel') ? 'block' : 'none';
+    if(el.classList.contains('sel')) otherInput.focus();
+  }
+}
+
+window.addSupportEntry = function(containerId, placeholder){
+  const container = document.getElementById(containerId);
+  if(!container) return;
+  const entry = document.createElement('div');
+  entry.className = 'support-entry';
+  entry.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;';
+  entry.innerHTML = `
+    <input class="profile-input support-input" type="text"
+      placeholder="${placeholder}" style="flex:1;margin-bottom:0;"/>
+    <button onclick="removeSupportEntry(this)"
+      style="background:#FFF0F0;border:1.5px solid #FFCCCC;border-radius:10px;padding:0 14px;font-size:18px;color:#e53e3e;cursor:pointer;flex-shrink:0;">−</button>
+  `;
+  container.appendChild(entry);
+}
+
+window.removeSupportEntry = function(btn){
+  const entry = btn.closest('.support-entry');
+  if(entry) entry.remove();
+}
+
+function getSupportEntries(containerId){
+  return [...document.querySelectorAll(`#${containerId} .support-input`)]
+    .map(i => i.value.trim()).filter(Boolean);
+}
+
 function getSelectedDiagnoses(){
-  return [...document.querySelectorAll('#p-diagnosis-chips .profile-chip.sel')]
-    .map(c => c.textContent.trim()).join(', ');
+  const chips = [...document.querySelectorAll('#p-diagnosis-chips .profile-chip.sel')]
+    .map(c => {
+      const txt = c.textContent.trim();
+      // If Other selected, use custom text instead
+      if(txt.includes('Other') || txt.includes('Undiagnosed')){
+        const custom = document.getElementById('p-other-diagnosis')?.value.trim();
+        return custom || txt;
+      }
+      return txt;
+    });
+  return chips.join(', ');
 }
 
 window.saveChildProfile = async function(){
@@ -1493,8 +1552,11 @@ window.saveChildProfile = async function(){
     childName: name,
     dob: document.getElementById('p-dob').value || null,
     diagnosis: getSelectedDiagnoses() || null,
-    therapist: document.getElementById('p-therapist').value.trim() || null,
-    school: document.getElementById('p-school').value.trim() || null,
+    therapists: getSupportEntries('therapist-entries'),
+    schools: getSupportEntries('school-entries'),
+    // Keep legacy single fields for backward compat
+    therapist: getSupportEntries('therapist-entries').join(', ') || null,
+    school: getSupportEntries('school-entries').join(', ') || null,
     profileComplete: true,
     updatedAt: Date.now()
   };
@@ -1561,8 +1623,10 @@ function applyProfile(profile){
   const sSchool = document.getElementById('settings-school');
   if(sName) sName.textContent = profile.childName || 'Your Child';
   if(sDiag) sDiag.textContent = profile.diagnosis || 'No diagnosis added';
-  if(sTherapist) sTherapist.textContent = profile.therapist || 'Not added';
-  if(sSchool) sSchool.textContent = profile.school || 'Not added';
+  const sTherapist = document.getElementById('settings-therapist');
+  const sSchool = document.getElementById('settings-school');
+  if(sTherapist) sTherapist.textContent = profile.therapists?.join(', ') || profile.therapist || 'Not added';
+  if(sSchool) sSchool.textContent = profile.schools?.join(', ') || profile.school || 'Not added';
 }
 
 async function loadChildProfile(userId){
@@ -1582,18 +1646,74 @@ async function loadChildProfile(userId){
 }
 
 window.openProfileEdit = function(){
-  // Pre-fill form with existing profile
   if(childProfile.childName) document.getElementById('p-child-name').value = childProfile.childName;
   if(childProfile.dob) document.getElementById('p-dob').value = childProfile.dob;
-  if(childProfile.therapist) document.getElementById('p-therapist').value = childProfile.therapist;
-  if(childProfile.school) document.getElementById('p-school').value = childProfile.school;
+
+  // Re-populate therapist entries
+  const therapistContainer = document.getElementById('therapist-entries');
+  if(therapistContainer && childProfile.therapists?.length){
+    therapistContainer.innerHTML = '';
+    childProfile.therapists.forEach((t, i) => {
+      const entry = document.createElement('div');
+      entry.className = 'support-entry';
+      entry.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;';
+      entry.innerHTML = `
+        <input class="profile-input support-input" type="text" value="${t}"
+          placeholder="e.g. Dr Priya — Occupational Therapist" style="flex:1;margin-bottom:0;"/>
+        ${i === 0
+          ? `<button onclick="addSupportEntry('therapist-entries','e.g. Dr Farah — Speech Therapist')"
+              style="background:var(--sage-pale);border:1.5px solid var(--border);border-radius:10px;padding:0 14px;font-size:18px;color:var(--mid);cursor:pointer;flex-shrink:0;">+</button>`
+          : `<button onclick="removeSupportEntry(this)"
+              style="background:#FFF0F0;border:1.5px solid #FFCCCC;border-radius:10px;padding:0 14px;font-size:18px;color:#e53e3e;cursor:pointer;flex-shrink:0;">−</button>`
+        }
+      `;
+      therapistContainer.appendChild(entry);
+    });
+  } else if(therapistContainer && childProfile.therapist){
+    // Legacy single field
+    therapistContainer.querySelector('.support-input').value = childProfile.therapist;
+  }
+
+  // Re-populate school entries
+  const schoolContainer = document.getElementById('school-entries');
+  if(schoolContainer && childProfile.schools?.length){
+    schoolContainer.innerHTML = '';
+    childProfile.schools.forEach((s, i) => {
+      const entry = document.createElement('div');
+      entry.className = 'support-entry';
+      entry.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;';
+      entry.innerHTML = `
+        <input class="profile-input support-input" type="text" value="${s}"
+          placeholder="e.g. NASOM Petaling Jaya" style="flex:1;margin-bottom:0;"/>
+        ${i === 0
+          ? `<button onclick="addSupportEntry('school-entries','e.g. ABC Learning Centre')"
+              style="background:var(--sage-pale);border:1.5px solid var(--border);border-radius:10px;padding:0 14px;font-size:18px;color:var(--mid);cursor:pointer;flex-shrink:0;">+</button>`
+          : `<button onclick="removeSupportEntry(this)"
+              style="background:#FFF0F0;border:1.5px solid #FFCCCC;border-radius:10px;padding:0 14px;font-size:18px;color:#e53e3e;cursor:pointer;flex-shrink:0;">−</button>`
+        }
+      `;
+      schoolContainer.appendChild(entry);
+    });
+  } else if(schoolContainer && childProfile.school){
+    schoolContainer.querySelector('.support-input').value = childProfile.school;
+  }
 
   // Re-select diagnosis chips
   if(childProfile.diagnosis){
     document.querySelectorAll('#p-diagnosis-chips .profile-chip').forEach(c => {
-      if(childProfile.diagnosis.includes(c.textContent.trim())) c.classList.add('sel');
+      const txt = c.textContent.trim();
+      if(childProfile.diagnosis.includes(txt.replace(/^[^\w]+/, '').split(' ')[0])){
+        c.classList.add('sel');
+      }
+      if((txt.includes('Other') || txt.includes('Undiagnosed')) &&
+          !['Autism','ADHD','Down','Cerebral','Speech','Sensory','Global'].some(k => childProfile.diagnosis.includes(k))){
+        c.classList.add('sel');
+        const otherInput = document.getElementById('p-other-diagnosis');
+        if(otherInput){ otherInput.style.display='block'; otherInput.value=childProfile.diagnosis; }
+      }
     });
   }
+
   document.getElementById('settings-screen').style.display = 'none';
   document.getElementById('profile-screen').style.display = 'flex';
   document.querySelector('.profile-save-btn').textContent = 'Save Changes →';
