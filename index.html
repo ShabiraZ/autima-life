@@ -380,6 +380,8 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;color:var(--text);overflo
 .chip{padding:8px 14px;background:var(--white);border:1.5px solid var(--border);border-radius:20px;font-size:13px;color:var(--mid);cursor:pointer;font-family:'DM Sans',sans-serif;font-weight:500;transition:all 0.15s;user-select:none;}
 .chip:hover{border-color:var(--sage);background:var(--sage-pale);}
 .chip.sel{background:var(--deep);border-color:var(--deep);color:white;}
+.chip-free-input{width:100%;padding:10px 14px;border:1.5px solid var(--sage);border-radius:12px;font-size:13px;font-family:'DM Sans',sans-serif;color:var(--text);background:var(--white);outline:none;transition:border-color 0.2s;}
+.chip-free-input:focus{border-color:var(--deep);}
 .lf-submit{width:100%;padding:15px;background:var(--deep);color:white;border:none;border-radius:14px;font-size:14px;font-weight:600;font-family:'DM Sans',sans-serif;cursor:pointer;transition:background 0.2s;}
 .lf-submit:hover{background:var(--mid);}
 
@@ -544,8 +546,12 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;color:var(--text);overflo
           <div class="chip" onclick="sc(this,'what')">😠 Aggression</div>
           <div class="chip" onclick="sc(this,'what')">😶 Withdrawal</div>
           <div class="chip" onclick="sc(this,'what')">🔄 Repetitive behavior</div>
-          <div class="chip" onclick="sc(this,'what')">❓ Other</div>
+          <div class="chip" onclick="scOther(this,'what','what-other-input')">❓ Other</div>
         </div>
+        <input class="chip-free-input" id="what-other-input" type="text"
+          placeholder="Describe what happened..."
+          style="display:none;margin-top:8px;"
+          oninput="updateWhatWithCustom(this.value)"/>
       </div>
       <div class="lf-field">
         <div class="lf-lbl">Time of day</div>
@@ -554,6 +560,7 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;color:var(--text);overflo
           <div class="chip" onclick="sc(this,'time')">☀️ Afternoon</div>
           <div class="chip" onclick="sc(this,'time')">🌆 Evening</div>
           <div class="chip" onclick="sc(this,'time')">🌙 Night</div>
+          <div class="chip" onclick="sc(this,'time')">🕐 All Day</div>
         </div>
       </div>
       <div class="lf-field">
@@ -583,8 +590,12 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;color:var(--text);overflo
           <div class="chip" onclick="sc(this,'trigger')">🏥 Therapy day</div>
           <div class="chip" onclick="sc(this,'trigger')">📱 Screen time</div>
           <div class="chip" onclick="sc(this,'trigger')">🔄 Routine change</div>
-          <div class="chip" onclick="sc(this,'trigger')">❓ Unknown</div>
+          <div class="chip" onclick="scOther(this,'trigger','trigger-other-input')">❓ Unknown</div>
         </div>
+        <input class="chip-free-input" id="trigger-other-input" type="text"
+          placeholder="Describe the trigger if known..."
+          style="display:none;margin-top:8px;"
+          oninput="updateTriggerWithCustom()"/>
       </div>
     </div>
     <!-- SUBMIT PINNED AT BOTTOM — always visible -->
@@ -1837,25 +1848,43 @@ window.editLog = function(logId, type){
       trigger: data.trigger || null
     };
 
-    // Match chips by text content
-    document.querySelectorAll('#chips-what .chip').forEach(c => {
-      if(data.what && c.textContent.trim() === data.what) c.classList.add('sel');
-    });
-    document.querySelectorAll('#chips-time .chip').forEach(c => {
-      if(data.time && c.textContent.trim() === data.time) c.classList.add('sel');
-    });
-    document.querySelectorAll('#chips-food .chip').forEach(c => {
-      if(data.food && c.textContent.trim() === data.food) c.classList.add('sel');
-    });
-    document.querySelectorAll('#chips-sleep .chip').forEach(c => {
-      if(data.sleep && c.textContent.trim() === data.sleep) c.classList.add('sel');
-    });
-    // Trigger can be multi-select
+    // Match chips by text content (real IDs: cw, ct, cf, cs, ctr)
+    resetFreeInputs();
+    const matchSingle = (containerId, value, otherLabel, inputId) => {
+      if(!value) return;
+      let matched = false;
+      document.querySelectorAll('#' + containerId + ' .chip').forEach(c => {
+        if(c.textContent.trim() === value){ c.classList.add('sel'); matched = true; }
+      });
+      // Custom free-text value — select the Other chip and fill the box
+      if(!matched && otherLabel){
+        document.querySelectorAll('#' + containerId + ' .chip').forEach(c => {
+          if(c.textContent.includes(otherLabel)) c.classList.add('sel');
+        });
+        const input = document.getElementById(inputId);
+        if(input){ input.style.display = 'block'; input.value = value.replace(/^❓\s*/, ''); }
+      }
+    };
+    matchSingle('cw', data.what, 'Other', 'what-other-input');
+    matchSingle('ct', data.time);
+    matchSingle('cf', data.food);
+    matchSingle('cs', data.sleep);
+
+    // Trigger can be multi-select, and may include custom text
     if(data.trigger){
       const triggers = data.trigger.split(',').map(t => t.trim());
-      document.querySelectorAll('#chips-trigger .chip').forEach(c => {
-        if(triggers.includes(c.textContent.trim())) c.classList.add('sel');
+      const known = [...document.querySelectorAll('#ctr .chip')].map(c => c.textContent.trim());
+      const customs = [];
+      triggers.forEach(t => { if(!known.includes(t)) customs.push(t); });
+      document.querySelectorAll('#ctr .chip').forEach(c => {
+        const txt = c.textContent.trim();
+        if(triggers.includes(txt)) c.classList.add('sel');
+        if(customs.length && txt.includes('Unknown')) c.classList.add('sel');
       });
+      if(customs.length){
+        const input = document.getElementById('trigger-other-input');
+        if(input){ input.style.display = 'block'; input.value = customs.join(', ').replace(/^❓\s*/, ''); }
+      }
     }
 
     // Show log form in edit mode
@@ -2219,6 +2248,7 @@ function exitCrisis(){
 function enterLog(){
   msgs=[]; sel={what:null,time:null,food:null,sleep:null,trigger:null};
   document.querySelectorAll('.chip').forEach(c=>c.classList.remove('sel'));
+  resetFreeInputs();
   hideTriage();
   const pill=$('triage-pill'); if(pill) pill.style.display='none';
   const ic=$('ic'); if(ic) ic.style.display='none';
@@ -2238,12 +2268,61 @@ function sc(el,field){
   // Trigger field allows multiple selections, others single
   if(field==='trigger'){
     el.classList.toggle('sel');
-    const selected=[...document.querySelectorAll(`#${map[field]} .chip.sel`)].map(c=>c.textContent.trim());
-    sel[field]=selected.length>0?selected.join(', '):null;
+    refreshTrigger();
   } else {
     document.querySelectorAll(`#${map[field]} .chip`).forEach(c=>c.classList.remove('sel'));
     el.classList.add('sel'); sel[field]=el.textContent.trim();
+    // Picking a normal chip hides the free-text box for "Other"
+    if(field==='what') hideFreeInput('what-other-input');
   }
+}
+
+function hideFreeInput(id){
+  const i=document.getElementById(id);
+  if(i){ i.style.display='none'; i.value=''; }
+}
+
+// Builds sel.trigger from selected chips; swaps "Unknown" for custom text if typed
+function refreshTrigger(){
+  const custom=document.getElementById('trigger-other-input');
+  const vals=[...document.querySelectorAll('#ctr .chip.sel')].map(c=>{
+    const t=c.textContent.trim();
+    if(t.includes('Unknown') && custom && custom.value.trim()) return '❓ '+custom.value.trim();
+    return t;
+  });
+  sel.trigger=vals.length?vals.join(', '):null;
+}
+
+function updateTriggerWithCustom(){ refreshTrigger(); }
+
+function updateWhatWithCustom(v){
+  const t=(v||'').trim();
+  sel.what=t?('❓ '+t):'❓ Other';
+}
+
+// "Other" (what happened) and "Unknown" (trigger) reveal a free-text box
+function scOther(el,field,inputId){
+  const input=document.getElementById(inputId);
+  if(field==='trigger'){
+    el.classList.toggle('sel');
+    const on=el.classList.contains('sel');
+    if(input){
+      input.style.display=on?'block':'none';
+      if(on) input.focus(); else input.value='';
+    }
+    refreshTrigger();
+  } else {
+    document.querySelectorAll('#cw .chip').forEach(c=>c.classList.remove('sel'));
+    el.classList.add('sel');
+    if(input){ input.style.display='block'; input.focus(); }
+    updateWhatWithCustom(input?input.value:'');
+  }
+}
+
+// Clear free-text boxes whenever the log form is reset
+function resetFreeInputs(){
+  hideFreeInput('what-other-input');
+  hideFreeInput('trigger-other-input');
 }
 
 function submitLogOriginal(){
