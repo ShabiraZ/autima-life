@@ -309,6 +309,17 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;color:var(--text);overflo
 .dash-empty{text-align:center;padding:60px 20px;color:var(--text-light);}
 .dash-empty-icon{font-size:40px;margin-bottom:12px;}
 .dash-empty-text{font-size:14px;line-height:1.6;}
+/* DATE FILTER */
+.dash-filter-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;}
+.date-select{appearance:none;-webkit-appearance:none;padding:9px 34px 9px 14px;border:1.5px solid var(--border);border-radius:20px;background:var(--white) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%237B9E87' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 14px center;font-size:13px;font-weight:600;font-family:'DM Sans',sans-serif;color:var(--deep);cursor:pointer;outline:none;}
+.date-select:focus{border-color:var(--sage);}
+.filter-count{font-size:12px;color:var(--text-light);text-align:right;}
+.custom-range{display:none;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;font-size:12px;color:var(--text-light);}
+.custom-range input{padding:8px 10px;border:1.5px solid var(--border);border-radius:10px;font-family:'DM Sans',sans-serif;font-size:13px;background:var(--white);color:var(--text);}
+.month-header{font-family:'DM Serif Display',serif;font-size:15px;color:var(--deep);margin:18px 2px 8px;}
+.month-header:first-child{margin-top:4px;}
+.month-header span{font-family:'DM Sans',sans-serif;font-size:11px;color:var(--text-light);margin-left:6px;}
+
 /* STATS ROW */
 .dash-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px;}
 .stat-card{background:var(--white);border:1px solid var(--border);border-radius:14px;padding:12px;text-align:center;}
@@ -795,6 +806,21 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;color:var(--text);overflo
       <div class="dash-tab" onclick="filterLogs('crisis',this)">😤 Crisis</div>
       <div class="dash-tab" onclick="showPatterns(this)">🔍 Patterns</div>
     </div>
+    <div class="dash-filter-row">
+      <select class="date-select" id="date-preset" onchange="onDatePreset(this.value)">
+        <option value="all">📅 All time</option>
+        <option value="week">Last 7 days</option>
+        <option value="month">This month</option>
+        <option value="3m">Last 3 months</option>
+        <option value="6m">Last 6 months</option>
+        <option value="custom">Custom range…</option>
+      </select>
+      <div class="filter-count" id="filter-count"></div>
+    </div>
+    <div class="custom-range" id="custom-range">
+      From <input type="date" id="range-from" onchange="onCustomRange()"/>
+      to <input type="date" id="range-to" onchange="onCustomRange()"/>
+    </div>
     <div class="dash-stats" id="dash-stats"></div>
     <div id="dash-pattern-section" style="display:none;">
       <div class="pattern-section">
@@ -1114,7 +1140,7 @@ async function loadLogs(){
   const container = document.getElementById('dash-logs-container');
   container.innerHTML='<div class="dash-empty"><div class="dash-empty-icon">⏳</div><div class="dash-empty-text">Loading your logs...</div></div>';
   try{
-    const res = await fetch(`/api/get-logs?userId=${window.currentUserId}&limit=100`);
+    const res = await fetch(`/api/get-logs?userId=${window.currentUserId}&limit=${LOG_FETCH_CAP}`);
     const data = await res.json();
     allLogs = data.logs || [];
     renderLogs(currentFilter);
@@ -1130,16 +1156,101 @@ window.filterLogs = function(type, el){
   renderLogs(type);
 }
 
+// ── Date range filter (drives list, stats, patterns, therapist summary) ──
+let dateRange = { preset: 'all', from: null, to: null };
+const LOG_FETCH_CAP = 1000;
+
+function getRangeBounds(){
+  const p = dateRange.preset, now = new Date();
+  if(p === 'week')  return { from: Date.now() - 7*24*60*60*1000, to: null };
+  if(p === 'month') return { from: new Date(now.getFullYear(), now.getMonth(), 1).getTime(), to: null };
+  if(p === '3m' || p === '6m'){
+    const d = new Date(now); d.setMonth(d.getMonth() - (p === '3m' ? 3 : 6));
+    return { from: d.getTime(), to: null };
+  }
+  if(p === 'custom'){
+    return {
+      from: dateRange.from ? new Date(dateRange.from + 'T00:00:00').getTime() : null,
+      to:   dateRange.to   ? new Date(dateRange.to   + 'T23:59:59.999').getTime() : null
+    };
+  }
+  return { from: null, to: null };
+}
+
+function logTime(l){ return l.createdAt || new Date(l.timestamp).getTime(); }
+
+function getVisibleLogs(){
+  const { from, to } = getRangeBounds();
+  return allLogs.filter(l => {
+    const t = logTime(l);
+    return (from === null || t >= from) && (to === null || t <= to);
+  });
+}
+
+function getRangeLabel(){
+  const { from, to } = getRangeBounds();
+  if(from === null && to === null) return 'All logged entries';
+  const fmt = d => new Date(d).toLocaleDateString('en-MY', { day:'numeric', month:'short', year:'numeric' });
+  return `${from !== null ? fmt(from) : 'Start'} – ${fmt(to !== null ? to : Date.now())}`;
+}
+
+function updateFilterCount(){
+  const el = document.getElementById('filter-count');
+  if(!el) return;
+  const vis = getVisibleLogs().length;
+  let txt = dateRange.preset === 'all' ? `${allLogs.length} logs` : `${vis} of ${allLogs.length} logs`;
+  if(!window.isGuest && allLogs.length >= LOG_FETCH_CAP) txt += ` · latest ${LOG_FETCH_CAP}`;
+  el.textContent = txt;
+}
+
+function applyRangeChange(){
+  patternLoaded = false;
+  renderStats();
+  const patternsOpen = document.getElementById('dash-pattern-section').style.display === 'block';
+  if(patternsOpen) window.runPatternAnalysis(); else renderLogs(currentFilter);
+}
+
+window.onDatePreset = function(v){
+  dateRange.preset = v;
+  document.getElementById('custom-range').style.display = v === 'custom' ? 'flex' : 'none';
+  applyRangeChange();
+};
+
+window.onCustomRange = function(){
+  dateRange.from = document.getElementById('range-from').value || null;
+  dateRange.to = document.getElementById('range-to').value || null;
+  applyRangeChange();
+};
+
+function monthKey(l){ const d = new Date(logTime(l)); return d.getFullYear() + '-' + d.getMonth(); }
+
+// Adds "October 2026 · 14 logs" headers when the list spans more than one month
+function withMonthHeaders(logs, cards){
+  const counts = {};
+  logs.forEach(l => { const k = monthKey(l); counts[k] = (counts[k] || 0) + 1; });
+  if(Object.keys(counts).length < 2) return cards.join('');
+  let out = '', last = '';
+  logs.forEach((l, i) => {
+    const k = monthKey(l);
+    if(k !== last){
+      const label = new Date(logTime(l)).toLocaleDateString('en-MY', { month:'long', year:'numeric' });
+      out += `<div class="month-header">${label}<span>${counts[k]} log${counts[k] !== 1 ? 's' : ''}</span></div>`;
+      last = k;
+    }
+    out += cards[i];
+  });
+  return out;
+}
+
 function renderStats(){
   const statsEl = document.getElementById('dash-stats');
   if(!statsEl) return;
-  const crisisCount = allLogs.filter(l=>l.type==='crisis').length;
-  const msCount = allLogs.filter(l=>l.type==='milestone').length;
-  const weekAgo = Date.now() - 7*24*60*60*1000;
-  const thisWeek = allLogs.filter(l=>(l.createdAt||0) > weekAgo).length;
+  const vis = getVisibleLogs();
+  const crisisCount = vis.filter(l=>l.type==='crisis').length;
+  const msCount = vis.filter(l=>l.type==='milestone').length;
   statsEl.innerHTML = `
     <div class="stat-card">
-      <div class="stat-num">${allLogs.length}</div>
+      <div class="stat-num">${vis.length}</div>
       <div class="stat-lbl">Total Logs</div>
     </div>
     <div class="stat-card ms-stat">
@@ -1151,6 +1262,7 @@ function renderStats(){
       <div class="stat-lbl">Crisis Sessions</div>
     </div>
   `;
+  updateFilterCount();
 }
 
 function formatDate(ts){
@@ -1165,7 +1277,8 @@ function formatDate(ts){
 
 function renderLogs(filter){
   const container = document.getElementById('dash-logs-container');
-  const filtered = filter==='all' ? allLogs : allLogs.filter(l=>l.type===filter);
+  const visible = getVisibleLogs();
+  const filtered = filter==='all' ? visible : visible.filter(l=>l.type===filter);
 
   renderStats();
 
@@ -1176,7 +1289,11 @@ function renderLogs(filter){
       trigger: { icon:'📋', text:'No moments logged yet', sub:'Use Log a Moment to record episodes and triggers.' },
       milestone:{ icon:'⭐', text:'No milestones yet', sub:'Tap Add a Milestone to celebrate your child\'s wins.' }
     };
-    const e = emptyStates[filter] || emptyStates.all;
+    let e = emptyStates[filter] || emptyStates.all;
+    if(allLogs.length > 0 && visible.length === 0 || (allLogs.length > 0 && dateRange.preset !== 'all')){
+      e = { icon:'📅', text:'Nothing in this period',
+            sub:'Try a wider date range. <span style="color:var(--sage);font-weight:600;cursor:pointer;text-decoration:underline;" onclick="document.getElementById(\'date-preset\').value=\'all\';onDatePreset(\'all\')">Show all time</span>' };
+    }
     container.innerHTML=`
       <div class="dash-empty">
         <div class="dash-empty-icon">${e.icon}</div>
@@ -1185,7 +1302,7 @@ function renderLogs(filter){
     return;
   }
 
-  container.innerHTML = filtered.map(log => {
+  const cardHtml = filtered.map(log => {
     const date = formatDate(log.createdAt || new Date(log.timestamp).getTime());
     const typeClass = log.type || 'trigger';
 
@@ -1260,7 +1377,8 @@ function renderLogs(filter){
         ${tags}
         ${actions}
       </div>`;
-  }).join('');
+  });
+  container.innerHTML = withMonthHeaders(filtered, cardHtml);
 }
 
 function closeDashboard(){
@@ -1350,15 +1468,16 @@ window.runPatternAnalysis = async function(){
   if(!window.currentUserId && !window.isGuest) return;
   // Guests need min 3 in-memory logs
   if(window.isGuest){
-    if(allLogs.length < 3){
+    const vis = getVisibleLogs();
+    if(vis.length < 3){
       document.getElementById('pattern-content').innerHTML =
-        '<div class="pattern-card-loading">Log at least 3 moments to see patterns.</div>';
+        '<div class="pattern-card-loading">Log at least 3 moments in this period to see patterns.</div>';
       document.getElementById('dash-pattern-section').style.display='block';
       return;
     }
     // Run client-side basic pattern for guest
-    const s = clientSidePatterns(allLogs.filter(l=>l.type==='trigger'));
-    renderPatterns({ hasPatterns: allLogs.length >= 3, stats: s, narrative: null, logCount: allLogs.length, analysedAt: new Date().toISOString() });
+    const s = clientSidePatterns(vis.filter(l=>l.type==='trigger'));
+    renderPatterns({ hasPatterns: vis.length >= 3, stats: s, narrative: null, logCount: vis.length, analysedAt: new Date().toISOString() });
     showGuestSaveNudge('patterns');
     return;
   }
@@ -1375,7 +1494,7 @@ window.runPatternAnalysis = async function(){
     const res = await fetch('/api/detect-patterns', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ userId: window.currentUserId })
+      body: JSON.stringify({ userId: window.currentUserId, from: getRangeBounds().from ?? 0, to: getRangeBounds().to })
     });
     const data = await res.json();
     patternData = data;
@@ -1978,14 +2097,16 @@ window.closeSummaryModal = function(){
 }
 
 async function generateSummary(){
-  if(allLogs.length===0){
-    document.getElementById('summary-content').innerHTML='<div class="summary-generating">No logs found to summarise.</div>';
+  const visLogs = getVisibleLogs();
+  const rangeLabel = getRangeLabel();
+  if(visLogs.length===0){
+    document.getElementById('summary-content').innerHTML='<div class="summary-generating">No logs found in this period. Try a wider date range.</div>';
     return;
   }
 
   // Build structured data for AI to summarise
-  const crisisLogs = allLogs.filter(l=>l.type==='crisis');
-  const triggerLogs = allLogs.filter(l=>l.type==='trigger');
+  const crisisLogs = visLogs.filter(l=>l.type==='crisis');
+  const triggerLogs = visLogs.filter(l=>l.type==='trigger');
 
   const triggerSummary = triggerLogs.map(l=>{
     const d=l.data||{};
@@ -2001,6 +2122,8 @@ async function generateSummary(){
 
   const prompt = `You are generating a professional therapist/doctor report for an autism parent. 
 Write a clean, structured summary they can share at their next appointment.
+
+REPORT PERIOD: ${rangeLabel}
 
 LOGGED EPISODES (${triggerLogs.length} entries):
 ${triggerSummary||'None'}
@@ -2043,7 +2166,7 @@ End the report with this exact line: "Report generated by AutiMa.Life — AI-ass
     });
     const data = await res.json();
     const report = data.choices[0].message.content;
-    summaryText = report;
+    summaryText = `${document.getElementById('cname')?.textContent || 'Your Child'} — ${rangeLabel} (${visLogs.length} entries)\n\n${report}`;
 
     // Smart renderer — parse sections, bullets, bold properly
     function renderSummary(text) {
@@ -2112,7 +2235,7 @@ End the report with this exact line: "Report generated by AutiMa.Life — AI-ass
 
     document.getElementById('summary-content').innerHTML = `
       <div class="summary-meta">
-        📋 ${childName} · ${allLogs.length} logged entries · ${date}
+        📋 ${childName} · ${visLogs.length} entries · ${rangeLabel}
       </div>
       ${renderSummary(report)}
     `;

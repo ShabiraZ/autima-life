@@ -13,18 +13,23 @@ module.exports = async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const { userId } = req.body;
+  const { userId, from, to } = req.body;
   if (!userId) return res.status(400).json({ error: 'userId required' });
 
   try {
     // Get last 90 days of logs
-    const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
-    const snap = await db
+    // Use the journal's selected range; fall back to 90 days if none sent
+    const start = (from === undefined || from === null)
+      ? Date.now() - 90 * 24 * 60 * 60 * 1000
+      : Number(from);
+    let q = db
       .collection('users').doc(userId)
       .collection('logs')
-      .where('createdAt', '>', ninetyDaysAgo)
+      .where('createdAt', '>=', start);
+    if (to !== undefined && to !== null) q = q.where('createdAt', '<=', Number(to));
+    const snap = await q
       .orderBy('createdAt', 'desc')
-      .limit(100)
+      .limit(1000)
       .get();
 
     const logs = snap.docs.map(d => ({ id: d.id, ...d.data() }));

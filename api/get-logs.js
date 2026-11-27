@@ -29,7 +29,7 @@ module.exports = async function handler(req, res) {
       .doc(userId)
       .collection('logs')
       .orderBy('createdAt', 'desc')
-      .limit(parseInt(limit));
+      .limit(Math.min(parseInt(limit) || 50, 1000));
 
     // Filter by type if provided
     if (type) {
@@ -39,7 +39,7 @@ module.exports = async function handler(req, res) {
         .collection('logs')
         .where('type', '==', type)
         .orderBy('createdAt', 'desc')
-        .limit(parseInt(limit));
+        .limit(Math.min(parseInt(limit) || 50, 1000));
     }
 
     const snapshot = await query.get();
