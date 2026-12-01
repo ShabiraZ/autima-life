@@ -1876,20 +1876,15 @@ window.toggleNotifications = async function(){
   const toggle = document.getElementById('notif-toggle');
   const isOn = toggle.classList.toggle('on');
   if(isOn){
-    window.enableNotifications && window.enableNotifications();
-  } else {
-    // Disable notifications in Firestore
-    if(window.currentUserId){
-      await fetch('/api/save-fcm-token', {
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({
-          userId: window.currentUserId,
-          fcmToken: null,
-          notificationsEnabled: false
-        })
-      });
-    }
+    window._notifUser = window._notifUser || { uid: window.currentUserId };
+    const ok = window.enableNotifications ? await window.enableNotifications() : false;
+    if(!ok) toggle.classList.remove('on');
+  } else if(window.currentUserId){
+    await fetch('/api/save-fcm-token', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ userId: window.currentUserId, notificationsEnabled: false })
+    });
   }
 }
 
@@ -3048,12 +3043,14 @@ function showNotificationPrompt(user) {
 
 window.enableNotifications = async function() {
   dismissNotifBanner();
+  if (!('Notification' in window)) return false;
   const permission = await Notification.requestPermission();
-  if (permission === 'granted' && window._notifUser) {
-    await saveFCMToken(window._notifUser);
-    // Confirm to user
-    window.addMsg('ai', '🔔 Reminders enabled!\n\nI\'ll send you a personalised nudge each morning based on your logs. You can turn this off anytime from your profile.');
-  }
+  if (permission !== 'granted' || !window._notifUser) return false;
+  const ok = await saveFCMToken(window._notifUser);
+  window.addMsg('ai', ok
+    ? "🔔 Reminders enabled!\n\nI'll send you a personalised nudge each morning based on your logs. You can turn this off anytime in Settings."
+    : "I couldn't set up reminders on this device just now. You can try again from Settings.");
+  return ok;
 }
 
 window.dismissNotifBanner = function() {
@@ -3062,16 +3059,16 @@ window.dismissNotifBanner = function() {
 }
 
 async function saveFCMToken(user) {
-  if (!messaging) return;
+  // Public Web Push (VAPID) key from Firebase Console -> Project settings -> Cloud Messaging
+  const FCM_VAPID_KEY = 'BPgKtnzTM7XEHn0svK8NeIXGZ9zoQeM8an7-tIp2qG06qSMBcAaQ3wD0x37sLqkjS1nr36XoHqPT9BuIvHnVfz4';
+  if (!messaging || !('serviceWorker' in navigator)) return false;
   try {
-    // VAPID key from Firebase Console → Project Settings → Cloud Messaging
-    const token = await getToken(messaging, {
-      vapidKey: process.env.FIREBASE_VAPID_KEY ||
-        'YOUR_VAPID_KEY_HERE'
-    });
-    if (!token) return;
+    // Use our own service worker (sw.js) rather than Firebase's default /firebase-messaging-sw.js
+    const registration = await navigator.serviceWorker.ready;
+    const token = await getToken(messaging, { vapidKey: FCM_VAPID_KEY, serviceWorkerRegistration: registration });
+    if (!token) return false;
 
-    await fetch('/api/save-fcm-token', {
+    const res = await fetch('/api/save-fcm-token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3080,8 +3077,10 @@ async function saveFCMToken(user) {
         childName: document.getElementById('cname')?.textContent || 'My Child'
       })
     });
+    return res.ok;
   } catch(e) {
     console.log('FCM token error:', e.message);
+    return false;
   }
 }
 

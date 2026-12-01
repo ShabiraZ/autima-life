@@ -17,22 +17,18 @@ module.exports = async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const { userId, fcmToken, childName } = req.body;
+  const { userId, fcmToken, childName, notificationsEnabled } = req.body;
+  if (!userId) return res.status(400).json({ error: 'userId required' });
 
-  if (!userId || !fcmToken) {
-    return res.status(400).json({ error: 'userId and fcmToken required' });
-  }
+  const update = { updatedAt: Date.now() };
+  if (childName) update.childName = childName;
+  if (fcmToken) { update.fcmToken = fcmToken; update.notificationsEnabled = true; }
+  if (notificationsEnabled === false) { update.fcmToken = null; update.notificationsEnabled = false; }
 
   try {
-    await db.collection('users').doc(userId).set({
-      fcmToken,
-      childName: childName || 'My Child',
-      notificationsEnabled: true,
-      updatedAt: Date.now()
-    }, { merge: true });
-
+    await db.collection('users').doc(userId).set(update, { merge: true });
     return res.status(200).json({ success: true });
   } catch (error) {
-    return res.status(500).json({ error: 'Failed to save token', details: error.message });
+    return res.status(500).json({ error: 'Failed to save', details: error.message });
   }
 };

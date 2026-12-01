@@ -1,4 +1,4 @@
-const CACHE_NAME = 'autima-life-v3';
+const CACHE_NAME = 'autima-life-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -77,14 +77,17 @@ self.addEventListener('fetch', (event) => {
 
 // Push notifications (Phase 4 — proactive reminders)
 self.addEventListener('push', (event) => {
-  const data = event.data?.json() || {};
-  const title = data.title || 'AutiMa.Life';
+  // FCM nests the text under `notification`; accept both shapes
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) {}
+  const n = data.notification || {};
+  const title = n.title || data.title || 'AutiMa.Life';
   const options = {
-    body: data.body || "Time to check in with your child's routine.",
+    body: n.body || data.body || "Time to check in with your child's routine.",
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
     vibrate: [100, 50, 100],
-    data: { url: data.url || '/' },
+    data: { url: (data.fcmOptions && data.fcmOptions.link) || data.url || '/' },
     actions: [
       { action: 'open', title: 'Open AutiMa' },
       { action: 'dismiss', title: 'Dismiss' }
@@ -102,7 +105,7 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     clients.matchAll({ type: 'window' }).then((clientList) => {
       for (const client of clientList) {
-        if (client.url === '/' && 'focus' in client) {
+        if (new URL(client.url).origin === self.location.origin && 'focus' in client) {
           return client.focus();
         }
       }
