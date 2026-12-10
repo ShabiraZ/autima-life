@@ -1,20 +1,15 @@
-const { initializeApp, cert, getApps } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
-
-if (!getApps().length) {
-  initializeApp({ credential: cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
-}
-const db = getFirestore();
+const { requireUser, getDb } = require('../lib/auth');
 
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const { userId, from, to } = req.body;
-  if (!userId) return res.status(400).json({ error: 'userId required' });
+  const uid = await requireUser(req, res);
+  if (!uid) return;
+  const { from, to } = req.body || {};
 
   try {
     // Get last 90 days of logs
@@ -22,8 +17,8 @@ module.exports = async function handler(req, res) {
     const start = (from === undefined || from === null)
       ? Date.now() - 90 * 24 * 60 * 60 * 1000
       : Number(from);
-    let q = db
-      .collection('users').doc(userId)
+    let q = getDb()
+      .collection('users').doc(uid)
       .collection('logs')
       .where('createdAt', '>=', start);
     if (to !== undefined && to !== null) q = q.where('createdAt', '<=', Number(to));

@@ -87,7 +87,8 @@ async function sendPush(fcmToken, title, body) {
 module.exports = async function handler(req, res) {
   // Verify this is called by Vercel Cron (or authorized)
   const authHeader = req.headers.authorization;
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  // Refuse to run at all if the secret isn't configured (otherwise 'Bearer undefined' would pass)
+  if (!process.env.CRON_SECRET || authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 

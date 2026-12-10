@@ -1140,7 +1140,7 @@ async function loadLogs(){
   const container = document.getElementById('dash-logs-container');
   container.innerHTML='<div class="dash-empty"><div class="dash-empty-icon">⏳</div><div class="dash-empty-text">Loading your logs...</div></div>';
   try{
-    const res = await fetch(`/api/get-logs?userId=${window.currentUserId}&limit=${LOG_FETCH_CAP}`);
+    const res = await authFetch(`/api/get-logs?limit=${LOG_FETCH_CAP}`);
     const data = await res.json();
     allLogs = data.logs || [];
     renderLogs(currentFilter);
@@ -1491,7 +1491,7 @@ window.runPatternAnalysis = async function(){
   document.getElementById('dash-logs-container').style.display = 'none';
 
   try {
-    const res = await fetch('/api/detect-patterns', {
+    const res = await authFetch('/api/detect-patterns', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ userId: window.currentUserId, from: getRangeBounds().from ?? 0, to: getRangeBounds().to })
@@ -1612,7 +1612,7 @@ async function loadLogsWithPatterns(){
   // Quietly fetch patterns for home card
   if(window.currentUserId && allLogs.length >= 3){
     try {
-      const res = await fetch('/api/detect-patterns', {
+      const res = await authFetch('/api/detect-patterns', {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify({ userId: window.currentUserId })
@@ -1701,31 +1701,17 @@ window.saveChildProfile = async function(){
   btn.textContent = 'Saving...';
   btn.disabled = true;
 
-  try {
-    // Save to Firestore
-    await fetch('/api/save-fcm-token', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        userId: window.currentUserId,
-        fcmToken: null,
-        childName: name,
-        ...profile
-      })
-    });
+  // Save to the server (Firestore). If that fails, keep it on this device;
+  // it is uploaded automatically the next time the app opens.
+  let saved = profile;
+  try{ saved = (await pushProfile(profile)) || profile; }
+  catch(e){ console.error('Profile sync failed (kept on this device):', e); }
 
-    // Save locally
-    childProfile = profile;
-    localStorage.setItem(`profile-${window.currentUserId}`, JSON.stringify(profile));
-    applyProfile(profile);
-    closeProfileScreen();
-    launchAppAfterProfile();
-
-  } catch(e){
-    console.error('Profile save error:', e);
-    applyProfile(profile); // apply even if save fails
-    closeProfileScreen();
-  }
+  childProfile = saved;
+  cacheProfile(window.currentUserId, saved);
+  applyProfile(saved);
+  closeProfileScreen();
+  launchAppAfterProfile();
 
   btn.textContent = 'Save & Get Started →';
   btn.disabled = false;
@@ -1765,20 +1751,71 @@ function applyProfile(profile){
   } catch(e){ console.error('applyProfile error:', e); }
 }
 
+// ── Authenticated API calls + server-side profile ──
+// Sends the Firebase ID token so the server knows who is calling.
+window.authFetch = async function(url, opts){
+  opts = opts || {};
+  const send = async (force) => {
+    const token = window.getIdToken ? await window.getIdToken(force) : null;
+    const headers = Object.assign({}, opts.headers || {});
+    if(token) headers['Authorization'] = 'Bearer ' + token;
+    return fetch(url, Object.assign({}, opts, { headers }));
+  };
+  let res = await send(false);
+  if(res.status === 401) res = await send(true);   // token may have just expired: refresh once and retry
+  return res;
+};
+
+async function fetchServerProfile(){
+  const res = await authFetch('/api/profile');
+  if(!res.ok) throw new Error('profile fetch ' + res.status);
+  const d = await res.json();
+  return d.profile || null;
+}
+
+async function pushProfile(profile){
+  if(!window.currentUserId) throw new Error('not signed in');
+  const res = await authFetch('/api/profile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile })
+  });
+  if(!res.ok) throw new Error('profile save ' + res.status);
+  const d = await res.json();
+  return d.profile || null;
+}
+
+function cacheProfile(uid, p){
+  try{ localStorage.setItem(`profile-${uid}`, JSON.stringify(p)); }catch(e){}
+}
+
+// The server copy is the source of truth; this browser's copy is a fast cache.
+// If the server has nothing (existing users) or an older copy, the browser copy is uploaded once.
+async function resolveProfile(uid){
+  let cached = null;
+  try{ cached = JSON.parse(localStorage.getItem(`profile-${uid}`) || 'null'); }catch(e){}
+  let server = null;
+  try{ server = await fetchServerProfile(); }
+  catch(e){ return cached; }                       // offline or server error: keep working from the cache
+  if(server && (!cached || (cached.updatedAt || 0) <= (server.updatedAt || 0))){
+    cacheProfile(uid, server);
+    return server;
+  }
+  if(cached && cached.childName){
+    try{
+      const saved = await pushProfile(cached);
+      const p = saved || cached;
+      cacheProfile(uid, p);
+      return p;
+    }catch(e){ return cached; }
+  }
+  return server;
+}
+
 async function loadChildProfile(userId){
-  try {
-    const res = await fetch(`/api/get-logs?userId=${userId}&limit=1`);
-    // Profile is stored on user doc — get it via a dedicated check
-    // For now use localStorage as fast cache
-    const cached = localStorage.getItem(`profile-${userId}`);
-    if(cached){
-      const profile = JSON.parse(cached);
-      childProfile = profile;
-      applyProfile(profile);
-      return profile;
-    }
-    return null;
-  } catch(e){ return null; }
+  const p = await resolveProfile(userId);
+  if(p){ childProfile = p; applyProfile(p); }
+  return p;
 }
 
 window.openProfileEdit = function(){
@@ -1880,7 +1917,7 @@ window.toggleNotifications = async function(){
     const ok = window.enableNotifications ? await window.enableNotifications() : false;
     if(!ok) toggle.classList.remove('on');
   } else if(window.currentUserId){
-    await fetch('/api/save-fcm-token', {
+    await authFetch('/api/save-fcm-token', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ userId: window.currentUserId, notificationsEnabled: false })
@@ -1927,7 +1964,7 @@ window.deleteLog = async function(logId){
   }
 
   try {
-    await fetch('/api/manage-log', {
+    await authFetch('/api/manage-log', {
       method: 'DELETE',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ userId: window.currentUserId, logId })
@@ -2060,7 +2097,7 @@ async function saveEditedLog(type){
   }
 
   try {
-    await fetch('/api/manage-log', {
+    await authFetch('/api/manage-log', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ userId: window.currentUserId, logId: editingLogId, data: newData })
@@ -2698,6 +2735,7 @@ try {
 }
 
 let currentUser = null;
+window.getIdToken = (force) => currentUser ? currentUser.getIdToken(!!force) : Promise.resolve(null);
 let authMode = 'signup'; // 'signup' | 'login'
 
 // Auth state listener — runs on every page load
@@ -2747,17 +2785,19 @@ function onUserLoggedIn(user) {
     document.getElementById('as').style.flexDirection = 'column';
     window.setMode('home');
 
-    // Load saved profile
-    const cached = localStorage.getItem(`profile-${user.uid}`);
-    if(cached){
-      const profile = JSON.parse(cached);
-      childProfile = profile;
-      applyProfile(profile);
-      const childFirst = profile.childName ? profile.childName.split(' ')[0] : null;
+    // Show any cached profile at once, then reconcile with the server copy
+    try{
+      const raw = localStorage.getItem(`profile-${user.uid}`);
+      if(raw){ childProfile = JSON.parse(raw); applyProfile(childProfile); }
+    }catch(e){}
+    const pending = resolveProfile(user.uid).then(p => {
+      if(p){ childProfile = p; applyProfile(p); }
+      return p;
+    }).catch(() => null);
+    Promise.race([pending, new Promise(r => setTimeout(r, 3500))]).then(() => {
+      const childFirst = childProfile && childProfile.childName ? childProfile.childName.split(' ')[0] : null;
       window.addMsg('ai', `Welcome back, ${firstName} 🌿${childFirst ? '\n\nHow is ' + childFirst + ' doing today?' : '\n\nHow can I help today?'}`);
-    } else {
-      window.addMsg('ai', `Welcome back, ${firstName} 🌿\n\nHow can I help today?`);
-    }
+    });
 
     setTimeout(() => setupNotifications(user), 3000);
     setTimeout(() => checkInAppReminder(user.uid), 2000);
@@ -2954,7 +2994,7 @@ window.saveLog = async function(type, data) {
 
   // Registered user — save to Firestore via API
   try {
-    const res = await fetch('/api/save-log', {
+    const res = await authFetch('/api/save-log', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: window.currentUserId, childName, type, data })
@@ -3068,7 +3108,7 @@ async function saveFCMToken(user) {
     const token = await getToken(messaging, { vapidKey: FCM_VAPID_KEY, serviceWorkerRegistration: registration });
     if (!token) return false;
 
-    const res = await fetch('/api/save-fcm-token', {
+    const res = await authFetch('/api/save-fcm-token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3103,7 +3143,7 @@ async function checkInAppReminder(userId) {
     const today = new Date().toDateString();
     if (lastShown === today) return;
 
-    const res = await fetch(`/api/get-logs?userId=${userId}&limit=5`);
+    const res = await authFetch(`/api/get-logs?limit=5`);
     const data = await res.json();
     const logs = data.logs || [];
     if (logs.length === 0) return;
